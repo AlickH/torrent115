@@ -28,7 +28,12 @@ cp -R "${STATIC_DIR:-$ROOT/static-native}" "$SERVER/static"
 cp -R "$WH" "$SERVER/wheelhouse"
 find "$STAGE" -name '._*' -delete
 mkdir -p "$ROOT/artifacts/release"
-(cd "$STAGE" && fnpack build)
+SIGN_FLAG=""
+if ! fnpack cert status 2>/dev/null | grep -q "Key:[[:space:]]*present"; then
+  echo "未导入开发者证书，使用 --nosign 打包（商店提交前需导入证书重打）" >&2
+  SIGN_FLAG="--nosign"
+fi
+(cd "$STAGE" && fnpack build $SIGN_FLAG)
 FPK="$(find "$STAGE" -maxdepth 1 -name '*.fpk' | head -n1)"
 [ -n "$FPK" ] || { echo "未找到 fpk" >&2; exit 1; }
 mv "$FPK" "$ROOT/artifacts/release/Torrent115-native-$VERSION-$ARCH.fpk"
