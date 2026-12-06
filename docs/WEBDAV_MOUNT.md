@@ -72,3 +72,18 @@ bash fnos-native/build.sh 0.30.0 x86
 
 > 用 rsync 覆盖 `.py` 后务必删除 `@appcenter/torrent115/server/__pycache__`：
 > rsync 保留源文件旧 mtime，会让更早编译的 `.pyc` 显得“更新”而被误用。
+
+## 前端升级注意（避免 iframe 空屏）
+
+fnOS 应用窗口是 iframe，加载 `index.html` 后按其中带 hash 的 `assets/index-<hash>.js` 取资源。
+若升级时**直接整体替换 `assets/` 目录**，旧的 `index-<hash>.js` 会被删掉：
+浏览器/iframe 若缓存了旧 `index.html`，就会去请求已被删除的旧 hash → 404 → **整个页面空屏**。
+
+对策（部署时二选一）：
+
+1. **保留旧资源**：`cp -n` 合并而不是 `rm -rf assets`，让新旧 hash 的 chunk 同时存在；
+2. 部署后让用户**重新打开窗口 / ⌘R 强刷**（`index.html` 已设 `Cache-Control: no-cache`，
+   强刷后会拿到新 index 引用新 hash）。
+
+诊断空屏是否为该原因：查 `/usr/trim/nginx/logs/access.log` 里
+`/app/torrent115/static/assets/index-<旧hash>.js` 是否 404。
