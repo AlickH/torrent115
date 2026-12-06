@@ -200,8 +200,14 @@ def _handle_get(client, fs, root_id):
     rng = request.headers.get("Range")
     if rng:
         headers["Range"] = rng
-    req = client.session.build_request("GET", url, headers=headers)
-    upstream = client.session.send(req, stream=True, follow_redirects=True)
+    # 115 CDN 下载大文件耗时长，且中途读超时偶发；用不设读超时的独立连接流式转发，
+    # 避免沿用 p115 客户端 60s 超时把长下载掐断。
+    dl_client = httpx.Client(
+        follow_redirects=True,
+        timeout=httpx.Timeout(connect=30.0, read=None, write=30.0, pool=30.0),
+    )
+    req = dl_client.build_request("GET", url, headers=headers)
+    upstream = dl_client.send(req, stream=True)
     out_headers = {}
     for h in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified"):
         if h in upstream.headers:
@@ -214,6 +220,7 @@ def _handle_get(client, fs, root_id):
                 yield chunk
         finally:
             upstream.close()
+            dl_client.close()
 
     return Response(generate(), status=upstream.status_code, headers=out_headers)
 
@@ -329,16 +336,17 @@ def _handle_move(client, fs, root_id):
                    "DELETE", "MOVE", "COPY", "PROPPATCH", "LOCK", "UNLOCK"])
 def dav(subpath):
     cfg = load_config()
-    if not _dav_auth_ok(cfg):
-        return _unauthorized()
-
     method = request.method
+    # OPTIONS 是客户端能力探测，先于认证返回，避免部分客户端拿不到 200 就放弃
     if method == "OPTIONS":
         return Response("", 200, {
             "DAV": "1, 2",
             "Allow": "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE",
             "MS-Author-Via": "DAV",
         })
+
+    if not _dav_auth_ok(cfg):
+        return _unauthorized()
 
     client = _make_client(cfg)
     try:
