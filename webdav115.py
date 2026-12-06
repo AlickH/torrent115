@@ -61,7 +61,11 @@ def _root_id(cfg):
 # ── 路径解析（相对挂载根，按 id 逐段下钻） ─────────────────────────────
 
 def _split_path(path):
-    return [seg for seg in urllib.parse.unquote(path or "/").split("/") if seg]
+    segs = [seg for seg in urllib.parse.unquote(path or "/").split("/") if seg]
+    # 所有 WebDAV 路径都挂在 /dav 前缀下，去掉它才是相对挂载根的路径
+    if segs and segs[0] == "dav":
+        segs = segs[1:]
+    return segs
 
 
 def _find_child(fs, parent_attr, name):
@@ -196,7 +200,8 @@ def _handle_get(client, fs, root_id):
     rng = request.headers.get("Range")
     if rng:
         headers["Range"] = rng
-    upstream = client.session.get(url, headers=headers, stream=True, follow_redirects=True)
+    req = client.session.build_request("GET", url, headers=headers)
+    upstream = client.session.send(req, stream=True, follow_redirects=True)
     out_headers = {}
     for h in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified"):
         if h in upstream.headers:
@@ -223,8 +228,12 @@ def _handle_put(cfg, client, fs, root_id):
     if parent is None or not parent.get("is_dir"):
         return Response("Conflict", 409)
 
-    cache_dir = _cache_dir(cfg)
-    tmp_path = os.path.join(cache_dir, uuid.uuid4().hex)
+    # 本地缓存：每个上传单独一个目录，缓存文件就用目标文件名落盘，
+    # 这样复用 p115upload 的分片上传时，上传落点文件名天然正确。
+    cache_root = _cache_dir(cfg)
+    workdir = os.path.join(cache_root, uuid.uuid4().hex)
+    os.makedirs(workdir, exist_ok=True)
+    tmp_path = os.path.join(workdir, name)
     with open(tmp_path, "wb") as f:
         while True:
             chunk = request.stream.read(1024 * 1024)
@@ -232,19 +241,19 @@ def _handle_put(cfg, client, fs, root_id):
                 break
             f.write(chunk)
 
+    existed = _find_child(fs, parent, name) is not None
     try:
         with _UPLOAD_LOCK:
-            from p115sync import P115UploadHelper
-            P115UploadHelper(client).upload_file_sample(
-                tmp_path, pid=int(parent["id"]), filename=name)
+            import p115upload
+            p115upload.upload_file(cfg, tmp_path, cid=int(parent["id"]))
     except Exception as e:
         # 缓存文件保留以便排查/重试；明确返回失败，交给客户端重试，绝不静默成功
         return Response("Upload Failed: %s" % e, 502)
     try:
         os.remove(tmp_path)
+        os.rmdir(workdir)
     except OSError:
         pass
-    existed = _find_child(fs, parent, name) is not None
     return Response("", 204 if existed else 201)
 
 
@@ -311,9 +320,10 @@ def _handle_move(client, fs, root_id):
     return Response("", 204 if overwrite else 201)
 
 
-@bp.route("/dav", defaults={"subpath": ""},
+@bp.route("/dav/", defaults={"subpath": ""},
           methods=["OPTIONS", "PROPFIND", "GET", "HEAD", "PUT", "MKCOL",
-                   "DELETE", "MOVE", "COPY", "PROPPATCH", "LOCK", "UNLOCK"])
+                   "DELETE", "MOVE", "COPY", "PROPPATCH", "LOCK", "UNLOCK"],
+          strict_slashes=False)
 @bp.route("/dav/<path:subpath>",
           methods=["OPTIONS", "PROPFIND", "GET", "HEAD", "PUT", "MKCOL",
                    "DELETE", "MOVE", "COPY", "PROPPATCH", "LOCK", "UNLOCK"])
