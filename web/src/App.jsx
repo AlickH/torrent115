@@ -149,10 +149,6 @@ export default function App({ mode, setMode, dark }) {
   const [autoUpload115, setAutoUpload115] = useState(false);
   const [p115UploadCid, setP115UploadCid] = useState('');
   const [uploadDeleteLocal, setUploadDeleteLocal] = useState(false);
-  const [webdavEnabled, setWebdavEnabled] = useState(false);
-  const [webdavUser, setWebdavUser] = useState('fnos');
-  const [webdavPassword, setWebdavPassword] = useState('');
-  const [webdavRootCid, setWebdavRootCid] = useState('');
   const [accUser, setAccUser] = useState('');
   const [accOld, setAccOld] = useState('');
   const [accNew, setAccNew] = useState('');
@@ -499,10 +495,7 @@ export default function App({ mode, setMode, dark }) {
     setAutoUpload115(cfg.auto_upload_115 === true);
     if (cfg.p115_upload_cid !== undefined) setP115UploadCid(cfg.p115_upload_cid || '');
     setUploadDeleteLocal(cfg.auto_upload_delete_local === true);
-    setWebdavEnabled(cfg.webdav_enabled === true);
-    if (cfg.webdav_user !== undefined) setWebdavUser(cfg.webdav_user || 'fnos');
-    if (cfg.webdav_root_cid !== undefined) setWebdavRootCid(cfg.webdav_root_cid || '');
-  }, [cfg?.local_save_path, cfg?.local_move_enabled, cfg?.local_done_path, cfg?.local_client, cfg?.local_qbt_url, cfg?.local_qbt_user, cfg?.local_qbt_password, cfg?.local_qbt_sock, cfg?.aria2_url, cfg?.aria2_secret, cfg?.transmission_url, cfg?.transmission_user, cfg?.transmission_password, cfg?.auto_upload_115, cfg?.p115_upload_cid, cfg?.auto_upload_delete_local, cfg?.webdav_enabled, cfg?.webdav_user, cfg?.webdav_root_cid]);
+  }, [cfg?.local_save_path, cfg?.local_move_enabled, cfg?.local_done_path, cfg?.local_client, cfg?.local_qbt_url, cfg?.local_qbt_user, cfg?.local_qbt_password, cfg?.local_qbt_sock, cfg?.aria2_url, cfg?.aria2_secret, cfg?.transmission_url, cfg?.transmission_user, cfg?.transmission_password, cfg?.auto_upload_115, cfg?.p115_upload_cid, cfg?.auto_upload_delete_local]);
 
   // ---- settings helpers ----
   const openSettings = () => {
@@ -539,11 +532,7 @@ export default function App({ mode, setMode, dark }) {
       auto_upload_115: autoUpload115,
       p115_upload_cid: p115UploadCid,
       auto_upload_delete_local: uploadDeleteLocal,
-      webdav_enabled: webdavEnabled,
-      webdav_user: webdavUser,
-      webdav_root_cid: webdavRootCid,
     };
-    if (webdavPassword) body.webdav_password = webdavPassword;
     if (tmdbText) body.tmdb_api_key = tmdbText;
     if (cookieText) body.p115_cookie = cookieText;
     const r = await api('/api/config', { method: 'POST', body });
@@ -554,11 +543,6 @@ export default function App({ mode, setMode, dark }) {
   const test115 = async () => {
     const r = await api('/api/115/test');
     if (r.ok) message.success(`115 连接正常，默认云下载目录 CID: ${r.default_cid}`);
-    else message.error(r.error || '测试失败');
-  };
-  const testWebdav = async () => {
-    const r = await api('/api/webdav/test');
-    if (r.ok) message.success(`WebDAV 正常，根目录「${r.root_name}」共 ${r.children} 项`);
     else message.error(r.error || '测试失败');
   };
   const saveAccount = async () => {
@@ -749,11 +733,6 @@ export default function App({ mode, setMode, dark }) {
               autoUpload115={autoUpload115} setAutoUpload115={setAutoUpload115}
               p115UploadCid={p115UploadCid} setP115UploadCid={setP115UploadCid}
               uploadDeleteLocal={uploadDeleteLocal} setUploadDeleteLocal={setUploadDeleteLocal}
-              webdavEnabled={webdavEnabled} setWebdavEnabled={setWebdavEnabled}
-              webdavUser={webdavUser} setWebdavUser={setWebdavUser}
-              webdavPassword={webdavPassword} setWebdavPassword={setWebdavPassword}
-              webdavRootCid={webdavRootCid} setWebdavRootCid={setWebdavRootCid}
-              testWebdav={testWebdav}
             /></Suspense>
           </div>
         ) : null}
@@ -833,11 +812,6 @@ export default function App({ mode, setMode, dark }) {
           autoUpload115={autoUpload115} setAutoUpload115={setAutoUpload115}
           p115UploadCid={p115UploadCid} setP115UploadCid={setP115UploadCid}
           uploadDeleteLocal={uploadDeleteLocal} setUploadDeleteLocal={setUploadDeleteLocal}
-          webdavEnabled={webdavEnabled} setWebdavEnabled={setWebdavEnabled}
-          webdavUser={webdavUser} setWebdavUser={setWebdavUser}
-          webdavPassword={webdavPassword} setWebdavPassword={setWebdavPassword}
-          webdavRootCid={webdavRootCid} setWebdavRootCid={setWebdavRootCid}
-          testWebdav={testWebdav}
         />
         </Suspense>
       ) : null}

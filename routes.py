@@ -311,6 +311,54 @@ def test_115():
         return jsonify({"ok": False, "error": str(e)})
 
 
+_LAN_IP_CACHE = {"ip": None, "ts": 0.0}
+
+
+def _lan_ip():
+    """取 NAS 局域网 IP（默认路由所在物理接口），用于拼 WebDAV 直连地址。
+
+    不能探测公网地址：NAS 上若有代理 TUN（如 momo0 的 198.18.0.0/30 fake-ip），
+    公网目标会被 TUN 接管而拿到虚拟网卡地址。这里改为读取默认路由的网关，
+    用 UDP socket connect 网关（不真正发包），按路由表落到真正的局域网接口。
+    """
+    import socket
+    import subprocess
+    import time
+    now = time.time()
+    if _LAN_IP_CACHE["ip"] and now - _LAN_IP_CACHE["ts"] < 60:
+        return _LAN_IP_CACHE["ip"]
+    ip = "127.0.0.1"
+    try:
+        out = subprocess.run(["ip", "route", "show", "default"], capture_output=True, text=True, timeout=3).stdout
+        gateways = [ln.split()[2] for ln in out.splitlines() if ln.strip().startswith("default via") and len(ln.split()) > 2]
+    except Exception:
+        gateways = []
+    for gw in gateways:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((gw, 80))
+            ip = s.getsockname()[0]
+            break
+        except OSError:
+            continue
+        finally:
+            s.close()
+    _LAN_IP_CACHE.update(ip=ip, ts=now)
+    return ip
+
+
+def _dav_url():
+    return "http://%s:8099/dav" % _lan_ip()
+
+
+@bp.route("/api/webdav/info")
+def webdav_info():
+    """WebDAV 直连地址与启用状态，供 115 页的挂载浮窗展示。"""
+    cfg = load_config()
+    return jsonify({"url": _dav_url(), "enabled": bool(cfg.get("webdav_enabled")),
+                    "user": cfg.get("webdav_user") or ""})
+
+
 @bp.route("/api/webdav/test")
 def test_webdav():
     """检查 115 连接与挂载根可访问性；返回 WebDAV 连接地址供飞牛备份填写。"""
@@ -330,7 +378,7 @@ def test_webdav():
         finally:
             client.close()
         return jsonify({"ok": True, "root_name": root_attr.get("name") or "/", "children": count,
-                        "user": cfg.get("webdav_user") or ""})
+                        "user": cfg.get("webdav_user") or "", "url": _dav_url()})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)})
 

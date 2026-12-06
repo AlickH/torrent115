@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Breadcrumb, Button, Empty, Modal, Progress, Space, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
-import { CloudDownloadOutlined, FolderOutlined, FileOutlined, ReloadOutlined, PlayCircleOutlined, FontSizeOutlined } from '@ant-design/icons';
+import { Breadcrumb, Button, Empty, Form, Input, Modal, Progress, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
+import { ApiOutlined, CloudDownloadOutlined, CopyOutlined, FileOutlined, FolderOutlined, FontSizeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { api, APP_BASE } from '../api.js';
 
 function size(n) {
@@ -16,6 +16,93 @@ function when(ts) {
   return new Date(ts * 1000).toLocaleString();
 }
 
+const EMPTY_WEBDAV = { enabled: false, user: 'fnos', root_cid: '' };
+
+function WebdavMountModal({ open, onClose }) {
+  const [form, setForm] = useState(EMPTY_WEBDAV);
+  const [password, setPassword] = useState('');
+  const [hasPassword, setHasPassword] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [davUrl, setDavUrl] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setPassword('');
+    api('/api/config').then(cfg => {
+      setForm({ enabled: !!cfg.webdav_enabled, user: cfg.webdav_user || 'fnos', root_cid: cfg.webdav_root_cid || '' });
+      setHasPassword(!!cfg.has_webdav_password);
+    }).catch(e => message.error(e.message || '读取配置失败'));
+    api('/api/webdav/info').then(r => setDavUrl(r.url || '')).catch(() => setDavUrl(''));
+  }, [open]);
+
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const davHost = davUrl ? davUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '') : '';
+  const save = async () => {
+    setSaving(true);
+    try {
+      const body = { webdav_enabled: form.enabled, webdav_user: form.user, webdav_root_cid: form.root_cid };
+      if (password) body.webdav_password = password;
+      await api('/api/config', { method: 'POST', body });
+      setHasPassword(hasPassword || !!password);
+      setPassword('');
+      message.success('WebDAV 挂载配置已保存');
+      onClose();
+    } catch (e) { message.error(e.message || '保存失败'); }
+    setSaving(false);
+  };
+  const test = async () => {
+    setTesting(true);
+    try {
+      const r = await api('/api/webdav/test');
+      if (r.ok) message.success(`WebDAV 正常，根目录「${r.root_name}」共 ${r.children} 项`);
+      else message.error(r.error || '测试失败');
+    } catch (e) { message.error(e.message || '测试失败'); }
+    setTesting(false);
+  };
+  const copyUrl = () => {
+    if (!davUrl) { message.warning('地址尚未加载'); return; }
+    navigator.clipboard?.writeText(davUrl).then(() => message.success('已复制地址'))
+      .catch(() => message.info(davUrl));
+  };
+
+  return (
+    <Modal open={open} onCancel={onClose} title="115 挂载为 WebDAV" width={560}
+      okText="保存" confirmLoading={saving} onOk={save}>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+        把 115 网盘挂载为 WebDAV，供飞牛「备份 → 选择备份目的地 → WebDAV」或「文件管理 → 远程挂载」使用。
+      </Typography.Paragraph>
+      <Form layout="vertical">
+        <Form.Item label="启用 WebDAV 挂载">
+          <Switch checked={form.enabled} onChange={v => set('enabled', v)} />
+        </Form.Item>
+        <Form.Item label="挂载根目录 CID（留空 = 115 根目录；填某个目录 CID 则只暴露该目录）">
+          <Input value={form.root_cid} onChange={e => set('root_cid', e.target.value)} placeholder="留空 = 根目录" />
+        </Form.Item>
+        <Form.Item label="WebDAV 用户名">
+          <Input value={form.user} onChange={e => set('user', e.target.value)} placeholder="fnos" />
+        </Form.Item>
+        <Form.Item label={`WebDAV 密码${hasPassword ? '（已配置，留空＝不修改）' : ''}`}>
+          <Input.Password value={password} onChange={e => setPassword(e.target.value)}
+            placeholder={hasPassword ? '已配置，留空＝不修改' : '为飞牛备份连接设置密码'} />
+        </Form.Item>
+        <Form.Item label="连接地址（飞牛备份 / 远程挂载填写）">
+          <Space.Compact style={{ width: '100%' }}>
+            <Input value={davUrl} readOnly />
+            <Button icon={<CopyOutlined />} onClick={copyUrl}>复制</Button>
+          </Space.Compact>
+        </Form.Item>
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+          飞牛里：服务器地址填 <Typography.Text code>{davHost}</Typography.Text>，
+          路径填 <Typography.Text code>/dav</Typography.Text>，用户名 / 密码用上面设置的。
+          写入会先落本地缓存，再分片上传到 115。
+        </Typography.Paragraph>
+        <Button icon={<ApiOutlined />} onClick={test} loading={testing}>测试连接</Button>
+      </Form>
+    </Modal>
+  );
+}
+
 export default function Yun115() {
   const [tab, setTab] = useState('files');
   const [files, setFiles] = useState([]);
@@ -26,6 +113,7 @@ export default function Yun115() {
   const [renameItems, setRenameItems] = useState([]);
   const [renaming, setRenaming] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [webdavOpen, setWebdavOpen] = useState(false);
 
   const loadFiles = async cid => {
     setLoading(true);
@@ -166,6 +254,7 @@ export default function Yun115() {
         items={[{ key: 'files', label: '文件列表' }, { key: 'offline', label: '离线下载' }, { key: 'uploads', label: '本地上传' }]}
         tabBarExtraContent={<Space>
           {tab === 'files' ? <Button onClick={planRename} loading={renaming}>整理命名</Button> : null}
+          <Button icon={<ApiOutlined />} onClick={() => setWebdavOpen(true)}>WebDAV 挂载</Button>
           <Button icon={<ReloadOutlined />} onClick={() => tab === 'files' ? loadFiles(stack[stack.length - 1].cid) : tab === 'offline' ? loadOffline() : loadUploads()}>刷新</Button>
         </Space>} />
       {tab === 'files' ? (
@@ -189,6 +278,7 @@ export default function Yun115() {
             locale={{ emptyText: <Empty description="还没有本地上传记录" /> }} />
         </div>
       )}
+      <WebdavMountModal open={webdavOpen} onClose={() => setWebdavOpen(false)} />
       <Modal open={renameOpen} onCancel={() => setRenameOpen(false)} title="整理命名（115 云端）" width={920}
         okText="应用" confirmLoading={renaming} onOk={applyRename}>
         <Table rowKey={r => r.fid} size="small" pagination={false} dataSource={renameItems}

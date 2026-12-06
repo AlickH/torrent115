@@ -25,8 +25,6 @@ export function SettingsModal(props) {
     startTraktOauth, traktOauthError,
     aiPresets, newAiPreset, editAiPreset, deleteAiPreset,
     assrtToken, setAssrtToken,
-    webdavEnabled, setWebdavEnabled, webdavUser, setWebdavUser, webdavPassword, setWebdavPassword,
-    webdavRootCid, setWebdavRootCid, testWebdav,
   } = props;
   const body = (
     <>
@@ -148,30 +146,6 @@ export function SettingsModal(props) {
         <Form.Item label="上传成功后删除本地任务">
           <Switch checked={uploadDeleteLocal} onChange={setUploadDeleteLocal} />
         </Form.Item>
-
-        <Divider orientation="left" style={{ margin: '4px 0 12px' }}>115 挂载（WebDAV）</Divider>
-        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 0 }}>
-          把 115 网盘挂载为 WebDAV，供飞牛「备份 → 选择备份目的地 → WebDAV」或文件管理远程挂载使用。
-        </Typography.Paragraph>
-        <Form.Item label="启用 WebDAV 挂载">
-          <Switch checked={webdavEnabled} onChange={setWebdavEnabled} />
-        </Form.Item>
-        <Form.Item label="挂载根目录 CID（留空 = 115 根目录；可只暴露某个目录给飞牛备份）">
-          <Input value={webdavRootCid} onChange={e => setWebdavRootCid(e.target.value)} placeholder="留空 = 根目录" />
-        </Form.Item>
-        <Form.Item label="WebDAV 用户名">
-          <Input value={webdavUser} onChange={e => setWebdavUser(e.target.value)} placeholder="fnos" />
-        </Form.Item>
-        <Form.Item label="WebDAV 密码">
-          <Input.Password value={webdavPassword} onChange={e => setWebdavPassword(e.target.value)}
-            placeholder={cfg?.has_webdav_password ? '已配置（留空＝不修改）' : '为飞牛备份连接设置密码'} />
-        </Form.Item>
-        <Flex gap={8} align="center" wrap style={{ marginBottom: 4 }}>
-          <Button onClick={testWebdav}>测试 WebDAV</Button>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            连接地址：<Typography.Text code copyable>{window.location.origin + APP_BASE + '/dav'}</Typography.Text>
-          </Typography.Text>
-        </Flex>
 
         <Divider orientation="left" style={{ margin: '4px 0 12px' }}>Trakt 凭据</Divider>
         <Form.Item label="Trakt Client ID"><Input value={autoForm.traktClientId} onChange={e => setAutoForm({ ...autoForm, traktClientId: e.target.value })} placeholder="可选" /></Form.Item>
