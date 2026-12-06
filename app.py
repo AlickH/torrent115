@@ -42,8 +42,11 @@ from p115 import (
 
 
 
+import webdav115
+
 app = Flask(__name__, static_folder=None)
 app.register_blueprint(bp)
+app.register_blueprint(webdav115.bp)
 
 def _auth_enabled():
     return bool(load_config().get("auth_password"))
@@ -101,6 +104,8 @@ def _require_login():
     if not _auth_enabled():
         return None
     if request.path in ("/login", "/favicon.ico") or request.path.startswith("/static/"):
+        return None
+    if request.path == "/dav" or request.path.startswith("/dav/"):
         return None
     if session.get("auth"):
         if session.get("pv") != _pwd_fingerprint(load_config().get("auth_password")):

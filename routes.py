@@ -231,6 +231,8 @@ def api_secrets():
         return jsonify({"ok": True, "value": cfg.get("ai_api_key") or ""})
     if name == "trakt":
         return jsonify({"ok": True, "value": cfg.get("trakt_token") or ""})
+    if name == "webdav":
+        return jsonify({"ok": True, "value": cfg.get("webdav_password") or ""})
     if name in ("preset_ai", "preset_trakt", "ai_preset"):
         pid = request.args.get("id") or ""
         if name == "ai_preset":
@@ -279,9 +281,12 @@ def set_config():
               "auto_max_size_gb", "auto_min_seeders", "auto_codec", "auto_dry_run", "auto_exclude_cam",
               "ai_enabled", "ai_base_url", "ai_model", "trakt_client_id",
               "tmdb_api_key", "monitor_enabled", "assrt_token", "monitor_interval", "monitor_cid",
-              "drivemby_url", "drivemby_token", "drivemby_prefix", "drivemby_enabled", "jackett_url", "jackett_api_key"):
+              "drivemby_url", "drivemby_token", "drivemby_prefix", "drivemby_enabled", "jackett_url", "jackett_api_key",
+              "webdav_enabled", "webdav_user", "webdav_root_cid"):
         if k in body:
             cfg[k] = body[k]
+    if body.get("webdav_password"):
+        cfg["webdav_password"] = body["webdav_password"].strip()
     if body.get("p115_cookie"):
         cfg["p115_cookie"] = body["p115_cookie"].strip()
     if body.get("ai_api_key"):
@@ -302,6 +307,30 @@ def test_115():
     try:
         d = p115_downpath(cfg)
         return jsonify({"ok": True, "folders": (d.get("data") or []), "default_cid": p115_default_cid(cfg)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)})
+
+
+@bp.route("/api/webdav/test")
+def test_webdav():
+    """检查 115 连接与挂载根可访问性；返回 WebDAV 连接地址供飞牛备份填写。"""
+    cfg = load_config()
+    if not cfg.get("webdav_enabled"):
+        return jsonify({"ok": False, "error": "未启用 WebDAV 挂载"})
+    if not (cfg.get("webdav_password") or ""):
+        return jsonify({"ok": False, "error": "未设置 WebDAV 密码"})
+    try:
+        import webdav115
+        client = webdav115._make_client(cfg)
+        try:
+            from p115sync import P115FileSystem
+            fs = P115FileSystem(client)
+            root_attr = fs.attr(webdav115._root_id(cfg))
+            count = sum(1 for _ in fs.iter_entries(root_attr))
+        finally:
+            client.close()
+        return jsonify({"ok": True, "root_name": root_attr.get("name") or "/", "children": count,
+                        "user": cfg.get("webdav_user") or ""})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)})
 

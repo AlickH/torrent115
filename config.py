@@ -50,6 +50,10 @@ DEFAULT_CONFIG = {
     "auto_upload_115": False,
     "p115_upload_cid": "",
     "auto_upload_delete_local": False,
+    "webdav_enabled": False,
+    "webdav_user": "fnos",
+    "webdav_password": "",
+    "webdav_root_cid": "",
     "bitmagnet_db_host": "127.0.0.1",
     "bitmagnet_db_port": 5433,
     "bitmagnet_db_user": "postgres",
@@ -127,7 +131,8 @@ def save_config(cfg):
     os.replace(tmp, CONFIG_PATH)
 
 def public_config(cfg):
-    out = {k: v for k, v in cfg.items() if k not in ("p115_cookie", "tmdb_api_key", "ai_api_key", "trakt_token", "assrt_token")}
+    out = {k: v for k, v in cfg.items() if k not in ("p115_cookie", "tmdb_api_key", "ai_api_key", "trakt_token", "assrt_token", "webdav_password")}
+    out["has_webdav_password"] = bool(cfg.get("webdav_password"))
     out["has_cookie"] = bool(cfg.get("p115_cookie"))
     out["cookie_hint"] = (cfg.get("p115_cookie") or "")[:6] + "..." if cfg.get("p115_cookie") else ""
     out["has_tmdb"] = bool(cfg.get("tmdb_api_key"))
