@@ -282,7 +282,8 @@ def set_config():
               "ai_enabled", "ai_base_url", "ai_model", "trakt_client_id",
               "tmdb_api_key", "monitor_enabled", "assrt_token", "monitor_interval", "monitor_cid",
               "drivemby_url", "drivemby_token", "drivemby_prefix", "drivemby_enabled", "jackett_url", "jackett_api_key",
-              "webdav_enabled", "webdav_user", "webdav_root_cid"):
+              "webdav_enabled", "webdav_user", "webdav_root_cid",
+              "upload_concurrency", "download_concurrency", "download_dir"):
         if k in body:
             cfg[k] = body[k]
     if "webdav_port" in body:
@@ -906,6 +907,45 @@ def api_115_uploads():
         return jsonify({"ok": True, "uploads": p115upload.uploads()})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e), "uploads": []}), 500
+
+
+@bp.route("/api/115/downloads")
+def api_115_downloads():
+    """本地下载队列：列出任务与当前并发/目录配置。"""
+    import downloader115
+    cfg = load_config()
+    return jsonify({"ok": True, "tasks": downloader115.tasks(),
+                    "concurrency": downloader115._concurrency(cfg),
+                    "dest": cfg.get("download_dir") or ""})
+
+
+@bp.route("/api/115/downloads", methods=["POST"])
+def api_115_downloads_add():
+    """把选中的 115 文件加入本地下载队列。"""
+    import downloader115
+    cfg = load_config()
+    body = request.get_json(force=True, silent=True) or {}
+    items = body.get("items") or []
+    dest = (body.get("dest") or cfg.get("download_dir") or "").strip()
+    if not items:
+        return jsonify({"ok": False, "error": "没有选择文件"})
+    dirs = [i for i in items if i.get("is_dir")]
+    if dirs:
+        return jsonify({"ok": False, "error": "暂不支持下载整个目录，请选择文件"})
+    try:
+        ids = downloader115.submit(cfg, items, dest)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)})
+    return jsonify({"ok": True, "ids": ids, "dest": dest})
+
+
+@bp.route("/api/115/downloads/cancel", methods=["POST"])
+def api_115_downloads_cancel():
+    import downloader115
+    body = request.get_json(force=True, silent=True) or {}
+    task_id = str(body.get("id") or "")
+    ok = downloader115.cancel(task_id) if task_id else False
+    return jsonify({"ok": ok})
 
 @bp.route("/api/subs/probe", methods=["POST"])
 def api_subs_probe():

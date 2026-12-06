@@ -29,8 +29,36 @@ bp = Blueprint("webdav115", __name__)
 
 CACHE_SUBDIR = "webdav_cache"
 
-# 同一时刻只允许一个上传任务：避免 115 分片上传并发打满连接/带宽，也避免同路径并发覆盖。
-_UPLOAD_LOCK = threading.Lock()
+# 上传并发由配置项 upload_concurrency 控制（默认 1，上限 4）。
+# 115 对并发上传与请求速率都有限制，默认串行最稳；调大能提速但更容易撞频控。
+_UPLOAD_SEM = threading.BoundedSemaphore(1)
+_UPLOAD_SEM_LIMIT = 1
+_UPLOAD_SEM_LOCK = threading.Lock()
+# 连续失败次数，用于失败退避，避免密集重试触发 115 风控
+_UPLOAD_FAILS = 0
+
+
+def _upload_concurrency(cfg):
+    try:
+        return max(1, min(4, int(cfg.get("upload_concurrency") or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _upload_sem(cfg):
+    """按配置返回上传信号量；配置变化时重建（不影响已在传的任务）。"""
+    global _UPLOAD_SEM, _UPLOAD_SEM_LIMIT
+    limit = _upload_concurrency(cfg)
+    with _UPLOAD_SEM_LOCK:
+        if limit != _UPLOAD_SEM_LIMIT:
+            _UPLOAD_SEM = threading.BoundedSemaphore(limit)
+            _UPLOAD_SEM_LIMIT = limit
+        return _UPLOAD_SEM
+
+
+def _upload_backoff():
+    """失败后的冷却秒数：按连续失败次数指数增长，封顶 120s。"""
+    return min(5 * (2 ** max(0, _UPLOAD_FAILS - 1)), 120)
 
 
 def _cache_dir(cfg):
@@ -249,13 +277,21 @@ def _handle_put(cfg, client, fs, root_id):
             f.write(chunk)
 
     existed = _find_child(fs, parent, name) is not None
+    global _UPLOAD_FAILS
+    sem = _upload_sem(cfg)
+    sem.acquire()
     try:
-        with _UPLOAD_LOCK:
-            import p115upload
-            p115upload.upload_file(cfg, tmp_path, cid=int(parent["id"]))
+        import p115upload
+        p115upload.upload_file(cfg, tmp_path, cid=int(parent["id"]))
+        _UPLOAD_FAILS = 0
     except Exception as e:
-        # 缓存文件保留以便排查/重试；明确返回失败，交给客户端重试，绝不静默成功
+        _UPLOAD_FAILS += 1
+        # 缓存文件保留以便排查/重试；明确返回失败，交给客户端重试，绝不静默成功。
+        # 连续失败时先冷却再返回，避免客户端立刻重试把 115 打成频控。
+        time.sleep(_upload_backoff())
         return Response("Upload Failed: %s" % e, 502)
+    finally:
+        sem.release()
     try:
         os.remove(tmp_path)
         os.rmdir(workdir)

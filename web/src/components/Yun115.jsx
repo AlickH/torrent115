@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Breadcrumb, Button, Empty, Form, Input, Modal, Progress, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
-import { ApiOutlined, CloudDownloadOutlined, CopyOutlined, FileOutlined, FolderOutlined, FontSizeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ApiOutlined, CopyOutlined, DownloadOutlined, FileOutlined, FolderOutlined, FontSizeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { api, APP_BASE } from '../api.js';
+import { pickFolder } from '../lib/host.js';
 
 function size(n) {
   if (!n) return '-';
@@ -16,7 +17,7 @@ function when(ts) {
   return new Date(ts * 1000).toLocaleString();
 }
 
-const EMPTY_WEBDAV = { enabled: false, user: 'fnos', root_cid: '', port: 8099 };
+const EMPTY_WEBDAV = { enabled: false, user: 'fnos', root_cid: '', port: 8099, upload_conc: 1, download_conc: 1, download_dir: '' };
 
 function WebdavMountModal({ open, onClose }) {
   const [form, setForm] = useState(EMPTY_WEBDAV);
@@ -31,7 +32,12 @@ function WebdavMountModal({ open, onClose }) {
     if (!open) return;
     setPassword('');
     api('/api/config').then(cfg => {
-      setForm({ enabled: !!cfg.webdav_enabled, user: cfg.webdav_user || 'fnos', root_cid: cfg.webdav_root_cid || '', port: cfg.webdav_port || 8099 });
+      setForm({
+        enabled: !!cfg.webdav_enabled, user: cfg.webdav_user || 'fnos',
+        root_cid: cfg.webdav_root_cid || '', port: cfg.webdav_port || 8099,
+        upload_conc: cfg.upload_concurrency || 1, download_conc: cfg.download_concurrency || 1,
+        download_dir: cfg.download_dir || '',
+      });
       setSavedPort(cfg.webdav_port || 8099);
       setHasPassword(!!cfg.has_webdav_password);
     }).catch(e => message.error(e.message || '读取配置失败'));
@@ -47,7 +53,11 @@ function WebdavMountModal({ open, onClose }) {
     }
     setSaving(true);
     try {
-      const body = { webdav_enabled: form.enabled, webdav_user: form.user, webdav_root_cid: form.root_cid, webdav_port: +form.port };
+      const body = {
+        webdav_enabled: form.enabled, webdav_user: form.user, webdav_root_cid: form.root_cid,
+        webdav_port: +form.port, upload_concurrency: +form.upload_conc,
+        download_concurrency: +form.download_conc, download_dir: form.download_dir,
+      };
       if (password) body.webdav_password = password;
       await api('/api/config', { method: 'POST', body });
       setHasPassword(hasPassword || !!password);
@@ -97,6 +107,18 @@ function WebdavMountModal({ open, onClose }) {
           <Input.Password value={password} onChange={e => setPassword(e.target.value)}
             placeholder={hasPassword ? '已配置，留空＝不修改' : '为飞牛备份连接设置密码'} />
         </Form.Item>
+        <Form.Item label="上传并发（1–4，默认 1；调大更快但更易触发 115 频控）">
+          <Input value={form.upload_conc} onChange={e => set('upload_conc', e.target.value)} placeholder="1" />
+        </Form.Item>
+        <Form.Item label="下载并发（1–4，默认 1）">
+          <Input value={form.download_conc} onChange={e => set('download_conc', e.target.value)} placeholder="1" />
+        </Form.Item>
+        <Form.Item label="默认下载目录（「下载到本地」的保存位置）">
+          <Space.Compact style={{ width: '100%' }}>
+            <Input value={form.download_dir} onChange={e => set('download_dir', e.target.value)} placeholder="/vol1/1000/Downloads" />
+            <Button onClick={async () => { const r = await pickFolder('选择下载目录'); if (r.path) set('download_dir', r.path); else if (r.error) message.warning(r.error); }}>选择</Button>
+          </Space.Compact>
+        </Form.Item>
         <Form.Item label="连接地址（飞牛备份 / 远程挂载填写）">
           <Space.Compact style={{ width: '100%' }}>
             <Input value={previewUrl} readOnly />
@@ -125,6 +147,11 @@ export default function Yun115() {
   const [renaming, setRenaming] = useState(false);
   const [loading, setLoading] = useState(false);
   const [webdavOpen, setWebdavOpen] = useState(false);
+  const [downloads, setDownloads] = useState([]);
+  const [selected, setSelected] = useState([]);
+  const [dlOpen, setDlOpen] = useState(false);
+  const [dlDest, setDlDest] = useState('');
+  const [dlDirCfg, setDlDirCfg] = useState('');
 
   const loadFiles = async cid => {
     setLoading(true);
@@ -153,6 +180,42 @@ export default function Yun115() {
   };
   useEffect(() => { if (tab === 'offline') loadOffline(); }, [tab]);
   useEffect(() => { if (tab !== 'uploads') return; loadUploads(); const t = setInterval(loadUploads, 2000); return () => clearInterval(t); }, [tab]);
+
+  const loadDownloads = async () => {
+    try {
+      const r = await api('/api/115/downloads');
+      setDownloads(r.tasks || []);
+      if (r.dest !== undefined) setDlDirCfg(r.dest || '');
+    } catch { /* ignore */ }
+  };
+  useEffect(() => {
+    if (tab !== 'downloads') return;
+    loadDownloads();
+    const t = setInterval(loadDownloads, 2000);
+    return () => clearInterval(t);
+  }, [tab]);
+
+  const openDownloadDialog = () => {
+    if (!selected.length) { message.warning('先在文件列表勾选要下载的文件'); return; }
+    setDlDest(dlDirCfg);
+    setDlOpen(true);
+  };
+  const submitDownloads = async () => {
+    if (!dlDest.trim()) { message.error('请填写下载目录'); return; }
+    try {
+      const items = selected.map(f => ({ pickcode: f.pick_code, name: f.name, size: f.size, is_dir: f.is_dir }));
+      const r = await api('/api/115/downloads', { method: 'POST', body: { items, dest: dlDest.trim() } });
+      if (!r.ok) { message.error(r.error || '提交失败'); return; }
+      message.success(`已加入 ${r.ids.length} 个下载任务`);
+      setSelected([]);
+      setDlOpen(false);
+      setTab('downloads');
+    } catch (e) { message.error(e.message || '提交失败'); }
+  };
+  const cancelDownload = async id => {
+    try { await api('/api/115/downloads/cancel', { method: 'POST', body: { id } }); loadDownloads(); }
+    catch (e) { message.error(e.message || '取消失败'); }
+  };
 
   const enter = row => {
     if (!row.is_dir) return;
@@ -243,6 +306,27 @@ export default function Yun115() {
     { title: '添加时间', width: 180, render: (_, r) => when(r.add_time) },
   ];
 
+  const downloadCols = [
+    { title: '文件', dataIndex: 'name', ellipsis: true, render: (v, r) => (
+      <div style={{ minWidth: 0 }}>
+        <Typography.Text ellipsis={{ tooltip: v }} style={{ maxWidth: '100%' }}>{v}</Typography.Text>
+        <div style={{ marginTop: 4 }}>
+          <Tag bordered={false} color={r.status === 'success' ? 'green' : r.status === 'failed' ? 'red' : r.status === 'canceled' ? 'default' : 'blue'}>
+            {r.status === 'success' ? '已完成' : r.status === 'failed' ? '失败' : r.status === 'canceled' ? '已取消' : r.status === 'downloading' ? '下载中' : '排队中'}
+          </Tag>
+        </div>
+      </div>
+    ) },
+    { title: '进度', width: 200, render: (_, r) => <Progress percent={Math.min(100, r.percent || 0)} size="small" /> },
+    { title: '大小', width: 120, render: (_, r) => size(r.size) },
+    { title: '速度', width: 110, render: (_, r) => r.status === 'downloading' && r.rate ? size(r.rate) + '/s' : '-' },
+    { title: '保存位置', dataIndex: 'path', ellipsis: true, render: (v, r) => v || r.dest || '-' },
+    { title: '操作', width: 90, render: (_, r) => (
+      ['queued', 'downloading'].includes(r.status)
+        ? <Button size="small" onClick={() => cancelDownload(r.id)}>取消</Button> : '-'
+    ) },
+  ];
+
   const uploadCols = [
     { title: '文件', dataIndex: 'name', ellipsis: true, render: (v, r) => (
       <div style={{ minWidth: 0 }}>
@@ -262,11 +346,12 @@ export default function Yun115() {
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: '16px 20px' }}>
       <Tabs activeKey={tab} onChange={setTab}
-        items={[{ key: 'files', label: '文件列表' }, { key: 'offline', label: '离线下载' }, { key: 'uploads', label: '本地上传' }]}
+        items={[{ key: 'files', label: '文件列表' }, { key: 'offline', label: '离线下载' }, { key: 'uploads', label: '本地上传' }, { key: 'downloads', label: '下载到本地' }]}
         tabBarExtraContent={<Space>
           {tab === 'files' ? <Button onClick={planRename} loading={renaming}>整理命名</Button> : null}
+          {tab === 'files' ? <Button icon={<DownloadOutlined />} onClick={openDownloadDialog} disabled={!selected.length}>下载到本地{selected.length ? `(${selected.length})` : ''}</Button> : null}
           <Button icon={<ApiOutlined />} onClick={() => setWebdavOpen(true)}>WebDAV 挂载</Button>
-          <Button icon={<ReloadOutlined />} onClick={() => tab === 'files' ? loadFiles(stack[stack.length - 1].cid) : tab === 'offline' ? loadOffline() : loadUploads()}>刷新</Button>
+          <Button icon={<ReloadOutlined />} onClick={() => tab === 'files' ? loadFiles(stack[stack.length - 1].cid) : tab === 'offline' ? loadOffline() : tab === 'uploads' ? loadUploads() : loadDownloads()}>刷新</Button>
         </Space>} />
       {tab === 'files' ? (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -275,6 +360,8 @@ export default function Yun115() {
           }))} />
           <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
             <Table rowKey="id" size="middle" columns={fileCols} dataSource={files} loading={loading} pagination={false}
+              rowSelection={{ selectedRowKeys: selected.map(f => f.id), onChange: (_, rows) => setSelected(rows),
+                getCheckboxProps: r => ({ disabled: r.is_dir }) }}
               locale={{ emptyText: <Empty description="空目录" /> }} />
           </div>
         </div>
@@ -283,13 +370,37 @@ export default function Yun115() {
           <Table rowKey="hash" size="middle" columns={taskCols} dataSource={tasks} loading={loading} pagination={false}
             locale={{ emptyText: <Empty description="没有离线任务" /> }} />
         </div>
-      ) : (
+      ) : tab === 'uploads' ? (
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
           <Table rowKey="name" size="middle" columns={uploadCols} dataSource={uploads} loading={loading} pagination={false}
             locale={{ emptyText: <Empty description="还没有本地上传记录" /> }} />
         </div>
+      ) : (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ marginBottom: 10, color: '#888', fontSize: 12 }}>
+            下载目录：{dlDirCfg || '未设置（提交时会提示）'}　·　同时下载数由设置里的「下载并发」控制
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+            <Table rowKey="id" size="middle" columns={downloadCols} dataSource={downloads} loading={loading} pagination={false}
+              locale={{ emptyText: <Empty description="还没有下载任务" /> }} />
+          </div>
+        </div>
       )}
       <WebdavMountModal open={webdavOpen} onClose={() => setWebdavOpen(false)} />
+      <Modal open={dlOpen} onCancel={() => setDlOpen(false)} title="下载到本地" width={560}
+        okText="开始下载" onOk={submitDownloads}>
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+          已选 {selected.length} 个文件，将从 115 下载到 NAS 本地目录。
+        </Typography.Paragraph>
+        <Form layout="vertical">
+          <Form.Item label="本地保存目录">
+            <Space.Compact style={{ width: '100%' }}>
+              <Input value={dlDest} onChange={e => setDlDest(e.target.value)} placeholder="/vol1/1000/Downloads" />
+              <Button onClick={async () => { const r = await pickFolder('选择下载目录'); if (r.path) setDlDest(r.path); else if (r.error) message.warning(r.error); }}>选择</Button>
+            </Space.Compact>
+          </Form.Item>
+        </Form>
+      </Modal>
       <Modal open={renameOpen} onCancel={() => setRenameOpen(false)} title="整理命名（115 云端）" width={920}
         okText="应用" confirmLoading={renaming} onOk={applyRename}>
         <Table rowKey={r => r.fid} size="small" pagination={false} dataSource={renameItems}
