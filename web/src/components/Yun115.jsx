@@ -105,7 +105,16 @@ function WebdavMountModal({ open, onClose }) {
         </Form.Item>
         <Form.Item label={`WebDAV 密码${hasPassword ? '（已配置，留空＝不修改）' : ''}`}>
           <Input.Password value={password} onChange={e => setPassword(e.target.value)}
-            placeholder={hasPassword ? '已配置，留空＝不修改' : '为飞牛备份连接设置密码'} />
+            placeholder={hasPassword ? '已配置，留空＝不修改' : '为飞牛备份连接设置密码'}
+            visibilityToggle={{
+              visible: !!password,
+              onVisibleChange: async visible => {
+                if (!visible) { setPassword(''); return; }
+                // 配置接口只返回 has_webdav_password，明文按需从 secrets 拉取
+                const r = await api('/api/secrets?name=webdav');
+                setPassword(r.value || '');
+              },
+            }} />
         </Form.Item>
         <Form.Item label="上传并发（1–4，默认 1；调大更快但更易触发 115 频控）">
           <Input value={form.upload_conc} onChange={e => set('upload_conc', e.target.value)} placeholder="1" />
