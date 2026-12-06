@@ -285,6 +285,11 @@ def set_config():
               "webdav_enabled", "webdav_user", "webdav_root_cid"):
         if k in body:
             cfg[k] = body[k]
+    if "webdav_port" in body:
+        try:
+            cfg["webdav_port"] = int(body["webdav_port"])
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "WebDAV 端口必须是数字"})
     if body.get("webdav_password"):
         cfg["webdav_password"] = body["webdav_password"].strip()
     if body.get("p115_cookie"):
@@ -347,8 +352,17 @@ def _lan_ip():
     return ip
 
 
+def _dav_port():
+    port = load_config().get("webdav_port")
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return 8099
+    return port if 1 <= port <= 65535 else 8099
+
+
 def _dav_url():
-    return "http://%s:8099/dav" % _lan_ip()
+    return "http://%s:%d/dav" % (_lan_ip(), _dav_port())
 
 
 @bp.route("/api/webdav/info")

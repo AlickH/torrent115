@@ -13,7 +13,10 @@ start_app() {
   [ -x "${VENV}/bin/gunicorn" ] || { echo "venv missing" >>"$LOG"; return 1; }
   mkdir -p "${TRIM_PKGVAR}/logs"
   if [ -f "${TRIM_PKGVAR}/init.env" ]; then set -a; . "${TRIM_PKGVAR}/init.env"; set +a; fi
+  # 端口优先取面板里设置的 webdav_port，其次安装向导的 T115_WEB_PORT，最后 8099
   PORT="${T115_WEB_PORT:-8099}"
+  CFG_PORT="$("${VENV}/bin/python" -c 'import json;print(json.load(open("'"${TRIM_PKGVAR}"'/data/config.json")).get("webdav_port") or "")' 2>/dev/null)"
+  if [ -n "${CFG_PORT}" ]; then PORT="${CFG_PORT}"; fi
   rm -f "$SOCK"
   cd "$APP_DIR" || return 1
   DATA_DIR="${TRIM_PKGVAR}/data" PATH="${VENV}/bin:${PATH}" \

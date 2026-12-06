@@ -16,7 +16,7 @@ function when(ts) {
   return new Date(ts * 1000).toLocaleString();
 }
 
-const EMPTY_WEBDAV = { enabled: false, user: 'fnos', root_cid: '' };
+const EMPTY_WEBDAV = { enabled: false, user: 'fnos', root_cid: '', port: 8099 };
 
 function WebdavMountModal({ open, onClose }) {
   const [form, setForm] = useState(EMPTY_WEBDAV);
@@ -25,28 +25,36 @@ function WebdavMountModal({ open, onClose }) {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [davUrl, setDavUrl] = useState('');
+  const [savedPort, setSavedPort] = useState(8099);
 
   useEffect(() => {
     if (!open) return;
     setPassword('');
     api('/api/config').then(cfg => {
-      setForm({ enabled: !!cfg.webdav_enabled, user: cfg.webdav_user || 'fnos', root_cid: cfg.webdav_root_cid || '' });
+      setForm({ enabled: !!cfg.webdav_enabled, user: cfg.webdav_user || 'fnos', root_cid: cfg.webdav_root_cid || '', port: cfg.webdav_port || 8099 });
+      setSavedPort(cfg.webdav_port || 8099);
       setHasPassword(!!cfg.has_webdav_password);
     }).catch(e => message.error(e.message || '读取配置失败'));
     api('/api/webdav/info').then(r => setDavUrl(r.url || '')).catch(() => setDavUrl(''));
   }, [open]);
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
-  const davHost = davUrl ? davUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '') : '';
+  const davHost = davUrl ? davUrl.replace(/^https?:\/\//, '').replace(/:\d+\/.*$/, '') : '';
+  const previewUrl = davHost ? `http://${davHost}:${form.port || 8099}/dav` : '';
   const save = async () => {
+    if (!/^\d+$/.test(String(form.port)) || +form.port < 1 || +form.port > 65535) {
+      message.error('端口必须是 1–65535 的数字'); return;
+    }
     setSaving(true);
     try {
-      const body = { webdav_enabled: form.enabled, webdav_user: form.user, webdav_root_cid: form.root_cid };
+      const body = { webdav_enabled: form.enabled, webdav_user: form.user, webdav_root_cid: form.root_cid, webdav_port: +form.port };
       if (password) body.webdav_password = password;
       await api('/api/config', { method: 'POST', body });
       setHasPassword(hasPassword || !!password);
       setPassword('');
-      message.success('WebDAV 挂载配置已保存');
+      message.success(form.port !== savedPort
+        ? `已保存。端口改为 ${form.port}，需重启应用后生效`
+        : 'WebDAV 挂载配置已保存');
       onClose();
     } catch (e) { message.error(e.message || '保存失败'); }
     setSaving(false);
@@ -61,9 +69,9 @@ function WebdavMountModal({ open, onClose }) {
     setTesting(false);
   };
   const copyUrl = () => {
-    if (!davUrl) { message.warning('地址尚未加载'); return; }
-    navigator.clipboard?.writeText(davUrl).then(() => message.success('已复制地址'))
-      .catch(() => message.info(davUrl));
+    if (!previewUrl) { message.warning('地址尚未加载'); return; }
+    navigator.clipboard?.writeText(previewUrl).then(() => message.success('已复制地址'))
+      .catch(() => message.info(previewUrl));
   };
 
   return (
@@ -79,6 +87,9 @@ function WebdavMountModal({ open, onClose }) {
         <Form.Item label="挂载根目录 CID（留空 = 115 根目录；填某个目录 CID 则只暴露该目录）">
           <Input value={form.root_cid} onChange={e => set('root_cid', e.target.value)} placeholder="留空 = 根目录" />
         </Form.Item>
+        <Form.Item label="端口（修改后需重启应用生效）" extra="飞牛备份/远程挂载时，服务器地址填 http://NAS的IP:此端口">
+          <Input value={form.port} onChange={e => set('port', e.target.value)} placeholder="8099" />
+        </Form.Item>
         <Form.Item label="WebDAV 用户名">
           <Input value={form.user} onChange={e => set('user', e.target.value)} placeholder="fnos" />
         </Form.Item>
@@ -88,12 +99,12 @@ function WebdavMountModal({ open, onClose }) {
         </Form.Item>
         <Form.Item label="连接地址（飞牛备份 / 远程挂载填写）">
           <Space.Compact style={{ width: '100%' }}>
-            <Input value={davUrl} readOnly />
+            <Input value={previewUrl} readOnly />
             <Button icon={<CopyOutlined />} onClick={copyUrl}>复制</Button>
           </Space.Compact>
         </Form.Item>
         <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-          飞牛里：服务器地址填 <Typography.Text code>{davHost}</Typography.Text>，
+          飞牛里：服务器地址填 <Typography.Text code>{davHost}:{form.port || 8099}</Typography.Text>，
           路径填 <Typography.Text code>/dav</Typography.Text>，用户名 / 密码用上面设置的。
           写入会先落本地缓存，再分片上传到 115。
         </Typography.Paragraph>

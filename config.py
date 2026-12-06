@@ -54,6 +54,7 @@ DEFAULT_CONFIG = {
     "webdav_user": "fnos",
     "webdav_password": "",
     "webdav_root_cid": "",
+    "webdav_port": 8099,
     "bitmagnet_db_host": "127.0.0.1",
     "bitmagnet_db_port": 5433,
     "bitmagnet_db_user": "postgres",
